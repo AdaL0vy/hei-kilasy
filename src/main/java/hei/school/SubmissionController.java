@@ -94,14 +94,27 @@ public class SubmissionController {
         result.put("content", row.get("content"));
         result.put("repoUrl", row.get("repo_url"));
         result.put("submittedAt", submittedAt);
-        result.put("late", submittedAt.toLocalDate().isAfter(deadline));
-        if (row.get("raw_points") != null) {
+        /**if (row.get("raw_points") != null) {
             double raw = ((BigDecimal) row.get("raw_points")).doubleValue();
             double max = ((BigDecimal) row.get("max_points")).doubleValue();
             result.put("rawPoints", raw);
             result.put("grade", Math.round(raw / max * 20 * 10) / 10.0);
+            result.put("feedback", row.get("feedback"));**/
+
+        //C1 implementation
+        long daysLate = GradePolicy.daysLate(deadline, submittedAt);
+        result.put("late", daysLate > 0);
+        if (row.get("raw_points") != null) {
+            BigDecimal raw = (BigDecimal) row.get("raw_points");
+            BigDecimal max = (BigDecimal) row.get("max_points");
+            result.put("rawPoints", raw);
+            result.put("rawGrade", GradePolicy.finalGrade(raw, max, 0));
+            result.put("daysLate", daysLate);
+            result.put("penaltyPercent", GradePolicy.penaltyPercent(daysLate));
+            result.put("grade", GradePolicy.finalGrade(raw, max, daysLate));
             result.put("feedback", row.get("feedback"));
         }
+
         return ResponseEntity.ok(result);
     }
 
@@ -130,12 +143,23 @@ public class SubmissionController {
         jdbcTemplate.update("UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",
                 points, feedback, id);
 
-        // grade out of 20
+        /** grade out of 20
         double grade = Math.round(points / max * 20 * 10) / 10.0;
 
         LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
-        boolean late = submittedAt.toLocalDate().isAfter(deadline);
+        boolean late = submittedAt.toLocalDate().isAfter(deadline);**/
+
+        //C1 implementation
+        BigDecimal rawPts = BigDecimal.valueOf(points);
+        BigDecimal maxPts = BigDecimal.valueOf(max);
+        LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
+        LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
+        long daysLate = GradePolicy.daysLate(deadline, submittedAt);
+        boolean late = daysLate > 0;
+        long penaltyPercent = GradePolicy.penaltyPercent(daysLate);
+        BigDecimal rawGrade = GradePolicy.finalGrade(rawPts, maxPts, 0);
+        BigDecimal grade = GradePolicy.finalGrade(rawPts, maxPts, daysLate);
 
         // notify the student by email
         String fullName = (String) row.get("full_name");
@@ -147,6 +171,10 @@ public class SubmissionController {
         message.setSubject("Kilasy : nouvelle note pour " + title);
         String text = "Bonjour " + firstName + ",\n\n"
                 + "Ta note pour « " + title + " » est disponible : " + grade + "/20.\n";
+        if (late) {
+            text += "Une pénalité de " + penaltyPercent + " % a été appliquée (" + daysLate
+                    + " jour(s) de retard, note avant pénalité : " + rawGrade + "/20).\n";
+        }
         if (feedback != null && !feedback.isBlank()) {
             text += "\nCommentaire de l'enseignant : " + feedback + "\n";
         }
@@ -155,6 +183,7 @@ public class SubmissionController {
         mailSender.send(message);
         System.out.println("Email de note envoyé à " + row.get("email"));
 
+
         Map<String, Object> result = new HashMap<>();
         result.put("id", id);
         result.put("rawPoints", points);
@@ -162,6 +191,9 @@ public class SubmissionController {
         result.put("grade", grade);
         result.put("late", late);
         result.put("feedback", feedback);
+        result.put("rawGrade", rawGrade);
+        result.put("daysLate", daysLate);
+        result.put("penaltyPercent", penaltyPercent);
         return ResponseEntity.ok(result);
     }
 }
