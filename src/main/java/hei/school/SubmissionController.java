@@ -7,6 +7,8 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -28,6 +30,11 @@ public class SubmissionController {
 
     @Autowired
     private JavaMailSender mailSender;
+
+    @Autowired
+    private SmsSender smsSender;
+
+    private static final Logger log = LoggerFactory.getLogger(SubmissionController.class);
 
     @PostMapping("/exercises/{id}/submissions")
     public ResponseEntity<?> submit(@PathVariable long id, @RequestBody Map<String, Object> body) {
@@ -182,6 +189,20 @@ public class SubmissionController {
         message.setText(text);
         mailSender.send(message);
         System.out.println("Email de note envoyé à " + row.get("email"));
+
+        // notify the student by SMS (simulé) : un échec ne doit pas annuler la note
+        String phone = (String) row.get("phone");
+        if (phone == null || phone.isBlank()) {
+            log.warn("Pas de numéro de téléphone pour l'étudiant {}, SMS non envoyé", row.get("student_id"));
+        } else {
+            String sms = "Votre note pour « " + title + " » est disponible : "
+                    + grade.toPlainString().replace('.', ',') + "/20.";
+            try {
+                smsSender.send(phone, sms);
+            } catch (Exception e) {
+                log.error("Échec de l'envoi du SMS à {} : {}", phone, e.getMessage());
+            }
+        }
 
 
         Map<String, Object> result = new HashMap<>();
